@@ -53,6 +53,7 @@ type Config struct {
 	MaxRooms      int
 	MaxFailPerPin int // wrong PINs before the room locks
 	Lockout       time.Duration
+	Key           string // when set, every API call must carry it in X-Relay-Key
 }
 
 func envStr(key, def string) string {
@@ -79,6 +80,7 @@ func loadConfig() Config {
 		MaxRooms:      envInt("MAX_ROOMS", 5000),
 		MaxFailPerPin: envInt("MAX_PIN_FAILS", 5),
 		Lockout:       time.Duration(envInt("LOCKOUT_MINUTES", 10)) * time.Minute,
+		Key:           envStr("RELAY_KEY", ""),
 	}
 }
 
@@ -251,6 +253,66 @@ func (h *Hub) JoinRoom(name, pin string) (*Room, string, error) {
 	return r, tok, nil
 }
 
+// Here is a device saying "I am online at this id": a room keyed by the device id, with no PIN,
+// so a peer that already knows that id can reach it through the relay. Announcing again replaces
+// the device's own room, so a restarted app is never locked out by its own old session.
+func (h *Hub) Here(id string) (string, error) {
+	if len(id) < 16 {
+		return "", errors.New("no_such_room")
+	}
+	key := "id:" + strings.ToLower(id)
+	tok, err := newToken()
+	if err != nil {
+		return "", err
+	}
+	now := time.Now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sweepLocked(now)
+	if old, ok := h.rooms[key]; ok {
+		for _, t := range old.Tokens {
+			delete(h.tokens, t)
+		}
+		for _, c := range h.wait[key] {
+			_ = c.Close()
+		}
+		delete(h.wait, key)
+		delete(h.rooms, key)
+	}
+	r := &Room{Name: key, Pin: "-", Tokens: map[string]string{"host": tok}, Created: now, LastActive: now}
+	h.rooms[key] = r
+	h.tokens[tok] = tokenRef{roomKey: key, role: "host"}
+	return tok, nil
+}
+
+// Find hands a peer the second token of a device that announced itself with Here.
+func (h *Hub) Find(id string) (string, error) {
+	key := "id:" + strings.ToLower(id)
+	now := time.Now()
+	tok, err := newToken()
+	if err != nil {
+		return "", err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sweepLocked(now)
+	r, ok := h.rooms[key]
+	if !ok {
+		return "", errors.New("no_such_room")
+	}
+	if old, taken := r.Tokens["guest"]; taken {
+		delete(h.tokens, old)
+		for _, c := range h.wait[key] {
+			_ = c.Close()
+		}
+		delete(h.wait, key)
+	}
+	r.Tokens["guest"] = tok
+	r.LastActive = now
+	h.tokens[tok] = tokenRef{roomKey: key, role: "guest"}
+	return tok, nil
+}
+
 // ----------------------------------------------------------------- data pipe
 
 func (h *Hub) ServeData(l net.Listener) error {
@@ -417,6 +479,13 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if key := a.hub.cfg.Key; key != "" {
+		got := r.Header.Get("X-Relay-Key")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(key)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "bad_key"})
+			return
+		}
+	}
 	switch {
 	case r.URL.Path == "/v1/health" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rooms": a.hub.RoomCount()})
@@ -458,6 +527,30 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"data_port": a.hub.dataPort(),
 			"token": tok,
 		})
+
+	case r.URL.Path == "/v1/here" && r.Method == http.MethodPost:
+		var req struct{ ID string }
+		if !decode(w, r, &req) {
+			return
+		}
+		tok, err := a.hub.Here(req.ID)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"role": "host", "token": tok, "data_port": a.hub.dataPort()})
+
+	case r.URL.Path == "/v1/find" && r.Method == http.MethodPost:
+		var req struct{ ID string }
+		if !decode(w, r, &req) {
+			return
+		}
+		tok, err := a.hub.Find(req.ID)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"role": "guest", "token": tok, "data_port": a.hub.dataPort()})
 
 	default:
 		http.NotFound(w, r)
