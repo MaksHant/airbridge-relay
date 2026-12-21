@@ -363,6 +363,16 @@ func pipe(a, b net.Conn) {
 	<-done
 }
 
+// dataPort is the port the pipe listens on, so an app does not have to be told separately.
+func (h *Hub) dataPort() int {
+	_, p, err := net.SplitHostPort(h.cfg.DataAddr)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(p)
+	return n
+}
+
 // ----------------------------------------------------------------------- API
 
 type api struct{ hub *Hub }
@@ -420,6 +430,7 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"room":       room.Name,
 			"role":       "host",
+			"data_port":  a.hub.dataPort(),
 			"token":      tok,
 			"expires_in": int(a.hub.cfg.RoomTTL.Seconds()),
 		})
@@ -440,6 +451,7 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"room":  room.Name,
 			"role":  "guest",
+			"data_port": a.hub.dataPort(),
 			"token": tok,
 		})
 
