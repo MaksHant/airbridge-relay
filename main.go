@@ -274,6 +274,7 @@ func (b *bufrConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 
 func (h *Hub) handleData(c net.Conn) {
 	bc := &bufrConn{Conn: c, r: bufio.NewReaderSize(c, 16*1024)}
+	log.Printf("data: connection from %s", c.RemoteAddr())
 
 	_ = c.SetReadDeadline(time.Now().Add(dataHandshake))
 	line, err := bc.r.ReadString('\n')
@@ -292,13 +293,16 @@ func (h *Hub) handleData(c net.Conn) {
 
 	key, role, ok := h.lookup(parts[1])
 	if !ok {
+		log.Printf("data: unknown token from %s", c.RemoteAddr())
 		_ = c.Close()
 		return
 	}
 	peer := h.waitPeer(key, role, bc)
 	if peer == nil {
+		log.Printf("data: %s connected, waiting for its peer", role)
 		return // first of the pair, now waiting
 	}
+	log.Printf("data: paired %s with its peer", role)
 	pipe(bc, peer)
 }
 
