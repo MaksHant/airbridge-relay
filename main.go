@@ -276,7 +276,7 @@ func (h *Hub) handleData(c net.Conn) {
 	bc := &bufrConn{Conn: c, r: bufio.NewReaderSize(c, 16*1024)}
 
 	_ = c.SetReadDeadline(time.Now().Add(dataHandshake))
-	line, err := bc.r.ReadString('\\n')
+	line, err := bc.r.ReadString('\n')
 	if err != nil {
 		_ = c.Close()
 		return
@@ -284,7 +284,7 @@ func (h *Hub) handleData(c net.Conn) {
 	_ = c.SetReadDeadline(time.Time{})
 
 	// The only thing a device says on this port: "ABR1 <token>".
-	parts := strings.Fields(strings.TrimRight(line, "\\r\\n"))
+	parts := strings.Fields(strings.TrimRight(line, "\r\n"))
 	if len(parts) != 2 || parts[0] != "ABR1" {
 		_ = c.Close()
 		return
