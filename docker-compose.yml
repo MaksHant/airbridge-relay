@@ -9,6 +9,7 @@ services:
       MAX_ROOMS: "5000"
       MAX_PIN_FAILS: "5"
       LOCKOUT_MINUTES: "10"
+      RELAY_KEY: ${RELAY_KEY}
     expose:
       - "8080"
     ports:
