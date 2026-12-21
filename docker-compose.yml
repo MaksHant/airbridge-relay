@@ -24,7 +24,8 @@ services:
       RELAY_DOMAIN: ${RELAY_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL}
     ports:
-      - "${HTTPS_PORT:-8443}:8443"
+      - "${HTTPS_PORT:-443}:443"
+      - "80:80"          # only for the Let's Encrypt check; nothing is served here
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
