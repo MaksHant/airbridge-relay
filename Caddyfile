@@ -1,5 +1,4 @@
 {
-	https_port 8443
 	email {$ACME_EMAIL}
 }
 
