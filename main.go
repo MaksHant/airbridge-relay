@@ -334,9 +334,12 @@ type bufrConn struct {
 
 func (b *bufrConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 
+// handleData is the whole of the data port. It is on the open internet, so most
+// connections here are port scanners that never say `ABR1 <token>`: they are
+// dropped in silence, and only the two devices that really meet in a room are
+// worth a line in the log.
 func (h *Hub) handleData(c net.Conn) {
 	bc := &bufrConn{Conn: c, r: bufio.NewReaderSize(c, 16*1024)}
-	log.Printf("data: connection from %s", c.RemoteAddr())
 
 	_ = c.SetReadDeadline(time.Now().Add(dataHandshake))
 	line, err := bc.r.ReadString('\n')
@@ -355,16 +358,15 @@ func (h *Hub) handleData(c net.Conn) {
 
 	key, role, ok := h.lookup(parts[1])
 	if !ok {
-		log.Printf("data: unknown token from %s", c.RemoteAddr())
-		_ = c.Close()
+		_ = c.Close() // a token nobody handed out: not worth a line either
 		return
 	}
 	peer := h.waitPeer(key, role, bc)
 	if peer == nil {
-		log.Printf("data: %s connected, waiting for its peer", role)
+		log.Printf("data: %s connected from %s, waiting for its peer", role, c.RemoteAddr())
 		return // first of the pair, now waiting
 	}
-	log.Printf("data: paired %s with its peer", role)
+	log.Printf("data: paired %s (%s) with its peer (%s)", role, c.RemoteAddr(), peer.RemoteAddr())
 	pipe(bc, peer)
 }
 
